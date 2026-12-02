@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>文件十字定位點偵測與透視校正 Demo</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>文件十字定位點偵測與透視校正 Demo</h1>
+      <p class="subtitle">OpenCV.js (WASM) + Web Worker · 依技術規格書實作</p>
+    </div>
+    <div class="status-box">
+      <span id="worker-badge" class="badge badge-loading">初始化中</span>
+      <span id="worker-message" class="status-text">準備啟動 Web Worker...</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="card">
+        <h2>1. 輸入影像來源</h2>
+        <div class="preset-group">
+          <button id="preset-mild" type="button" class="btn-secondary">整張 A4 · 輕微歪斜 + L/T 干擾</button>
+          <button id="preset-top-half" type="button" class="btn-secondary">A4 上半張單據（1/2 頁）</button>
+          <button id="preset-middle-third" type="button" class="btn-secondary">A4 中段單據（1/3 頁）</button>
+          <button id="preset-steep" type="button" class="btn-secondary">大角度傾斜 13° (Hough)</button>
+          <button id="preset-perspective" type="button" class="btn-secondary">強透視畸變 (斜拍)</button>
+        </div>
+
+        <label class="file-upload">
+          <span>上傳自訂文件圖片 (PNG / JPG)</span>
+          <input id="file-input" type="file" accept="image/*">
+        </label>
+
+        <div class="field">
+          <div class="field-head">
+            <label for="rotation-range">合成旋轉角度</label>
+            <span id="rotation-value">4°</span>
+          </div>
+          <input id="rotation-range" type="range" min="-22" max="22" step="1" value="4">
+        </div>
+
+        <div class="field">
+          <div class="field-head">
+            <label for="perspective-range">透視畸變強度</label>
+            <span id="perspective-value">35%</span>
+          </div>
+          <input id="perspective-range" type="range" min="0" max="100" step="5" value="35">
+        </div>
+
+        <div class="field">
+          <div class="field-head">
+            <label for="shadow-range">光照不均程度</label>
+            <span id="shadow-value">25%</span>
+          </div>
+          <input id="shadow-range" type="range" min="0" max="70" step="5" value="25">
+        </div>
+
+        <label class="checkbox-row">
+          <input id="distractor-toggle" type="checkbox" checked>
+          <span>於 ROI 內加入 L / T 表格干擾角</span>
+        </label>
+      </section>
+
+      <section class="card">
+        <h2>2. 演算法參數 (§3 / §4)</h2>
+
+        <label class="field">
+          <span>ROI 搜尋模式</span>
+          <select id="roi-mode-select">
+            <option value="full-height" selected>左右全高條帶（整張／半張／任意高度）</option>
+            <option value="corners">四角 ROI（傳統整張文件模式）</option>
+          </select>
+        </label>
+
+        <div class="field">
+          <div class="field-head">
+            <label for="roi-range">ROI / 條帶寬度比例</label>
+            <span id="roi-value">20%</span>
+          </div>
+          <input id="roi-range" type="range" min="10" max="35" step="1" value="20">
+        </div>
+
+        <div class="field">
+          <div class="field-head">
+            <label for="kernel-range">形態學 Kernel 長度</label>
+            <span id="kernel-value">43 px (自動)</span>
+          </div>
+          <input id="kernel-range" type="range" min="9" max="75" step="2" value="43">
+          <label class="checkbox-row">
+            <input id="auto-kernel-toggle" type="checkbox" checked>
+            <span>依影像解析度自動建議</span>
+          </label>
+        </div>
+
+        <div class="field-grid">
+          <label class="field">
+            <span>外圍邊距 margin</span>
+            <input id="margin-input" type="number" min="0" max="240" value="80">
+          </label>
+          <label class="field">
+            <span>插值模式</span>
+            <select id="interpolation-select">
+              <option value="cubic" selected>INTER_CUBIC (OCR)</option>
+              <option value="linear">INTER_LINEAR (即時)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="field-grid">
+          <label class="field">
+            <span>targetWidth (0=自動)</span>
+            <input id="target-width-input" type="number" min="0" max="2400" value="0">
+          </label>
+          <label class="field">
+            <span>targetHeight (0=自動)</span>
+            <input id="target-height-input" type="number" min="0" max="3200" value="0">
+          </label>
+        </div>
+
+        <label class="field">
+          <span>偵測策略 (§3.4)</span>
+          <select id="detection-mode-select">
+            <option value="auto" selected>自動（形態學 → 失敗降級 HoughLinesP）</option>
+            <option value="morphology">僅形態學開運算</option>
+            <option value="hough">強制 HoughLinesP 交點</option>
+          </select>
+        </label>
+
+        <label class="checkbox-row">
+          <input id="table-filter-toggle" type="checkbox" checked>
+          <span>四向白像素檢查（過濾 L / T 角）</span>
+        </label>
+
+        <label class="checkbox-row">
+          <input id="overlay-toggle" type="checkbox" checked>
+          <span>顯示 ROI 框、定位點與濾除標記</span>
+        </label>
+
+        <div class="actions">
+          <button id="run-btn" type="button" class="btn-primary" disabled>執行偵測與校正</button>
+          <button id="download-btn" type="button" class="btn-secondary" disabled>下載校正 PNG</button>
+        </div>
+      </section>
+    </aside>
+
+    <section class="workspace">
+      <div id="error-banner" class="error-banner" hidden></div>
+
+      <div class="canvas-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <h3>原始影像與偵測標註</h3>
+            <span id="source-meta" class="meta">—</span>
+          </div>
+          <div class="canvas-stage">
+            <canvas id="source-canvas"></canvas>
+          </div>
+          <div class="legend">
+            <span><i class="swatch swatch-roi"></i>ROI 區域</span>
+            <span><i class="swatch swatch-hit"></i>十字定位點 (M=形態學, H=Hough)</span>
+            <span><i class="swatch swatch-reject"></i>已濾除 L / T 干擾點</span>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <h3>透視校正輸出</h3>
+            <span id="output-meta" class="meta">—</span>
+          </div>
+          <div class="canvas-stage">
+            <canvas id="output-canvas"></canvas>
+          </div>
+          <div id="metrics-bar" class="metrics"></div>
+        </article>
+      </div>
+
+      <section class="card diagnostics">
+        <h3>四角偵測診斷資訊</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>角點</th>
+              <th>全域座標 (x, y)</th>
+              <th>採用演算法</th>
+              <th>濾除干擾數</th>
+              <th>與 Ground Truth 誤差</th>
+            </tr>
+          </thead>
+          <tbody id="corner-table-body">
+            <tr><td colspan="5" class="muted">等待執行...</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </section>
+  </main>
+
+  <script src="./src/geometry.js"></script>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
