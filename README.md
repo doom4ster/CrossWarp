@@ -12,7 +12,7 @@
 
 ### 啟動 Demo
 ```powershell
-node demo/server.mjs
+node server.mjs
 ```
 啟動後以瀏覽器開啟 `http://127.0.0.1:4173`。
 
@@ -20,7 +20,7 @@ node demo/server.mjs
 
 ### 執行單元測試
 ```powershell
-node --test demo/tests/geometry.test.mjs
+node --test tests/geometry.test.mjs
 ```
 
 ---
@@ -28,7 +28,7 @@ node --test demo/tests/geometry.test.mjs
 ## 2. 專案結構
 
 ```text
-demo/
+CrossWarp/
 ├── index.html                # 互動操作介面與雙畫布對照檢視
 ├── styles.css                # 介面樣式
 ├── server.mjs                # 零依賴本地靜態伺服器 (預設 127.0.0.1:4173)
