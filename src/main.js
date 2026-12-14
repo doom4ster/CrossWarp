@@ -377,33 +377,60 @@ function applyPreset(key) {
   loadSyntheticFromControls(p.label);
 }
 
+function setUploadedSource(drawable, srcW, srcH, name) {
+  const maxDim = 4200;
+  let w = srcW;
+  let h = srcH;
+  if (Math.max(w, h) > maxDim) {
+    const ratio = maxDim / Math.max(w, h);
+    w = Math.round(w * ratio);
+    h = Math.round(h * ratio);
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  canvas.getContext('2d').drawImage(drawable, 0, 0, w, h);
+
+  state.sourceCanvas = canvas;
+  state.sourceLabel = name;
+  state.groundTruth = null;
+  state.lastResult = null;
+  applyAutoKernelIfEnabled(w, h);
+  els.sourceMeta.textContent = `${w} × ${h} px (${name})`;
+  drawSourceView();
+  if (state.workerReady) runPipeline();
+}
+
+// 大多數瀏覽器無法原生解碼 TIFF，改用 UTIF 解出第一頁
+async function loadTiff(file) {
+  try {
+    const { default: UTIF } = await import('https://esm.sh/utif@3.1.0?bundle');
+    const buf = await file.arrayBuffer();
+    const ifds = UTIF.decode(buf);
+    if (!ifds.length) throw new Error('TIFF 內沒有影像');
+    UTIF.decodeImage(buf, ifds[0]);
+    const { width, height } = ifds[0];
+    const rgba = UTIF.toRGBA8(ifds[0]);
+    const raw = document.createElement('canvas');
+    raw.width = width;
+    raw.height = height;
+    raw.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, width * height * 4), width, height), 0, 0);
+    setUploadedSource(raw, width, height, file.name);
+  } catch (err) {
+    console.error(err);
+    els.sourceMeta.textContent = `TIFF 讀取失敗：${err.message}`;
+  }
+}
+
 function loadUploadedImage(file) {
+  if (/\.tiff?$/i.test(file.name) || file.type === 'image/tiff') {
+    loadTiff(file);
+    return;
+  }
   const reader = new FileReader();
   reader.onload = () => {
     const img = new Image();
-    img.onload = () => {
-      const maxDim = 4200;
-      let w = img.naturalWidth;
-      let h = img.naturalHeight;
-      if (Math.max(w, h) > maxDim) {
-        const ratio = maxDim / Math.max(w, h);
-        w = Math.round(w * ratio);
-        h = Math.round(h * ratio);
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-
-      state.sourceCanvas = canvas;
-      state.sourceLabel = file.name;
-      state.groundTruth = null;
-      state.lastResult = null;
-      applyAutoKernelIfEnabled(w, h);
-      els.sourceMeta.textContent = `${w} × ${h} px (${file.name})`;
-      drawSourceView();
-      if (state.workerReady) runPipeline();
-    };
+    img.onload = () => setUploadedSource(img, img.naturalWidth, img.naturalHeight, file.name);
     img.src = reader.result;
   };
   reader.readAsDataURL(file);
